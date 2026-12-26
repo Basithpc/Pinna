@@ -1,0 +1,46 @@
+name: Protocol tests
+
+# Runs the pure-Swift protocol suite on Linux so changes get feedback without
+# waiting for a macOS runner. Compiling the app itself still needs Xcode.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install Swift
+        uses: swift-actions/setup-swift@v2
+        with:
+          swift-version: "6.2"
+      - name: Compile and run protocol tests
+        run: |
+          set -euo pipefail
+          swiftc Sources/Protocol/*.swift Sources/App/Localization.swift Tests/main.swift -o /tmp/pinna-tests
+          /tmp/pinna-tests
+      - name: Check translations
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import glob, re, sys
+          def entries(path):
+              return dict(re.findall(r'^"((?:[^"\\]|\\.)*)" = "((?:[^"\\]|\\.)*)";$', open(path, encoding="utf-8").read(), re.M))
+          base = entries("Sources/Resources/en.lproj/Localizable.strings")
+          ok = True
+          for path in sorted(glob.glob("Sources/Resources/*.lproj/Localizable.strings")):
+              t = entries(path)
+              if set(t) != set(base):
+                  ok = False; print(f"::error::{path}: keys differ from English")
+              for k, v in t.items():
+                  if sorted(re.findall(r"%(?:@|ld|%)", k)) != sorted(re.findall(r"%(?:@|ld|%)", v)):
+                      ok = False; print(f"::error::{path}: placeholder mismatch in {k!r}")
+          sys.exit(0 if ok else 1)
+          PY
